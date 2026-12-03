@@ -9,4 +9,5 @@ add_subdirectory(ringbuffer)
 add_subdirectory(ringbufferv2)
 add_subdirectory(statemachine)
 add_subdirectory(statemachinev2)
+add_subdirectory(mutex)
 
