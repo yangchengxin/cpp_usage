@@ -12,6 +12,7 @@
 | **RingBuffer** | 无锁单生产者消费者环形缓冲区（原子操作） | 高性能生产者消费者场景 |
 | **RingBufferV2** | 带锁环形缓冲区（互斥锁+条件变量） | 多生产者多消费者场景 |
 | **TodoStateMachine** | TODO 任务状态机（转换表方式） | 任务状态管理、工作流控制 |
+| **Mutex** | 互斥锁、递归锁、读写锁、自旋锁四种用法示例 | 多线程同步、临界区保护 |
 
 ---
 
@@ -23,6 +24,10 @@ Cpp_Usage
 │   ├── include/
 │   │   └── ThreadPool.hpp
 │   ├── main.cpp
+│   └── CMakeLists.txt
+│
+├── mutex/              # 四种锁用法示例
+│   ├── mutexusage.cc
 │   └── CMakeLists.txt
 │
 ├── ringbuffer/         # 无锁环形缓冲区 (v1)
@@ -76,6 +81,9 @@ cmake --build .
 # 运行线程池示例
 ./threadpool/threadpool
 
+# 运行锁用法示例（互斥锁 / 递归锁 / 读写锁 / 自旋锁）
+./mutex/mutexusage
+
 # 运行 RingBuffer 示例
 ./ringbuffer/ringbuffer
 
@@ -123,6 +131,17 @@ cmake --build .
   - `setOnEnter(State, callback)` - 设置状态进入回调
   - `setOnExit(State, callback)` - 设置状态退出回调
 - **特点**: 简单直观、易于扩展、回调机制
+
+### Mutex (锁用法示例)
+
+- **实现方式**: 所有 demo 写在同一个 `mutexusage.cc` 中，由 `main()` 依次调用
+- **四种锁**:
+  - `std::mutex` - 互斥锁，用 `lock_guard` 自动加解锁保护临界区
+  - `std::recursive_mutex` - 递归锁，同一线程可重复加锁，适合递归函数
+  - `std::shared_mutex` - 读写锁，`shared_lock` 允许多个读者并发，`unique_lock` 保证写者独占
+  - `SpinLock` - 基于 `std::atomic_flag` 实现的自旋锁，拿不到锁时忙等待
+- **要求**: C++17（`std::shared_mutex` 自 C++17 起提供）
+- **特点**: 每种锁都用多线程读写计数器的场景演示，输出会打印结果与期望值
 
 ---
 
