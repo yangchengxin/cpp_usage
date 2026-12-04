@@ -10,4 +10,6 @@ add_subdirectory(ringbufferv2)
 add_subdirectory(statemachine)
 add_subdirectory(statemachinev2)
 add_subdirectory(mutex)
+add_subdirectory(nhwc2nchw)
+add_subdirectory(nchw2hwc)
 

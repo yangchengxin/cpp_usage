@@ -13,6 +13,8 @@
 | **RingBufferV2** | 带锁环形缓冲区（互斥锁+条件变量） | 多生产者多消费者场景 |
 | **TodoStateMachine** | TODO 任务状态机（转换表方式） | 任务状态管理、工作流控制 |
 | **Mutex** | 互斥锁、递归锁、读写锁、自旋锁四种用法示例 | 多线程同步、临界区保护 |
+| **NHWC2NCHW** | NHWC ↔ NCHW 张量布局变换（含正反向与性能对比） | 图像/张量预处理、模型输入格式转换 |
+| **NCHW2HWC** | NCHW → HWC 变换，HWC 布局可直接包装为 `cv::Mat`（模块本身无 OpenCV 依赖） | 推理输出转换、图像显示 |
 
 ---
 
@@ -28,6 +30,22 @@ Cpp_Usage
 │
 ├── mutex/              # 四种锁用法示例
 │   ├── mutexusage.cc
+│   └── CMakeLists.txt
+│
+├── nhwc2nchw/          # NHWC ↔ NCHW 布局变换
+│   ├── include/
+│   │   └── nhwc2nchw.hpp
+│   ├── src/
+│   │   └── nhwc2nchw.cc
+│   ├── main.cc
+│   └── CMakeLists.txt
+│
+├── nchw2hwc/           # NCHW → HWC 布局变换
+│   ├── include/
+│   │   └── nchw2hwc.hpp
+│   ├── src/
+│   │   └── nchw2hwc.cc
+│   ├── main.cc
 │   └── CMakeLists.txt
 │
 ├── ringbuffer/         # 无锁环形缓冲区 (v1)
@@ -83,6 +101,12 @@ cmake --build .
 
 # 运行锁用法示例（互斥锁 / 递归锁 / 读写锁 / 自旋锁）
 ./mutex/mutexusage
+
+# 运行 NHWC ↔ NCHW 布局变换示例
+./nhwc2nchw/nhwc2nchw_demo
+
+# 运行 NCHW → HWC 布局变换示例
+./nchw2hwc/nchw2hwc_demo
 
 # 运行 RingBuffer 示例
 ./ringbuffer/ringbuffer
@@ -142,6 +166,30 @@ cmake --build .
   - `SpinLock` - 基于 `std::atomic_flag` 实现的自旋锁，拿不到锁时忙等待
 - **要求**: C++17（`std::shared_mutex` 自 C++17 起提供）
 - **特点**: 每种锁都用多线程读写计数器的场景演示，输出会打印结果与期望值
+
+### NHWC2NCHW (布局变换)
+
+- **输入布局**: NHWC，内存为 `src[(h * W + w) * C + c]`，同一像素的通道连续存放
+- **输出布局**: NCHW，内存为 `dst[c * H * W + h * W + w]`，每个通道是一张 HxW 平面
+- **接口**:
+  - `nhwc_to_nchw(src, dst, C, H, W)` - NHWC 转 NCHW
+  - `nchw_to_nhwc(src, dst, C, H, W)` - NCHW 转 NHWC（逆向）
+  - 参数非法（空指针 / 维度非正）返回 `false`
+- **实现要点**: 按像素遍历，保证 NHWC 侧连续读取；demo 中与“按通道外层遍历（dst 连续写）”的写法做了性能对比
+- **示例内容**: 小规模数值演示 + 逐元素校验 + 往返还原 + 非法参数检查
+
+### NCHW2HWC (布局变换)
+
+- **输入布局**: NCHW，内存为 `src[c * H * W + h * W + w]`，每个通道是一张 HxW 平面
+- **输出布局**: HWC，内存为 `dst[(h * W + w) * C + c]`，同一像素的通道连续存放
+- **接口**:
+  - `nchw_to_hwc(src, dst, C, H, W)` - NCHW 转 HWC
+  - `hwc_to_nchw(src, dst, C, H, W)` - HWC 转 NCHW（逆向）
+  - 参数非法（空指针 / 维度非正）返回 `false`
+- **与 OpenCV 对接**: HWC 布局与 `cv::Mat(H, W, CV_32FC(C))` 内存布局一致，可直接用
+  `cv::Mat mat(H, W, CV_32FC(C), dst.data());` 包装输出，无需额外拷贝
+- **依赖**: 模块本身不依赖 OpenCV，便于在任何 C++ 环境中构建
+- **示例内容**: 小规模数值演示 + 逐元素校验 + 往返还原 + 非法参数检查
 
 ---
 
