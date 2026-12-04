@@ -158,14 +158,14 @@ cmake --build .
 
 ### Mutex (锁用法示例)
 
-- **实现方式**: 所有 demo 写在同一个 `mutexusage.cc` 中，由 `main()` 依次调用
+- **来源**: 示例代码取自知乎《[C++锁机制详解、死锁问题及解决方案（理论+代码实现）](https://zhuanlan.zhihu.com/p/27139368421)》第 2 节
+- **实现方式**: 所有 demo 写在同一个 `mutexusage.cc` 中，原文各自的 `main()` 改为 `run()`，由本文件 `main()` 依次调用
 - **四种锁**:
-  - `std::mutex` - 互斥锁，用 `lock_guard` 自动加解锁保护临界区
-  - `std::recursive_mutex` - 递归锁，同一线程可重复加锁，适合递归函数
+  - `std::mutex` - 互斥锁，两个线程用 `lock_guard` 保护计数器累加
+  - `std::recursive_mutex` - 递归锁，同一线程在递归函数中重复加锁不会死锁
   - `std::shared_mutex` - 读写锁，`shared_lock` 允许多个读者并发，`unique_lock` 保证写者独占
-  - `SpinLock` - 基于 `std::atomic_flag` 实现的自旋锁，拿不到锁时忙等待
+  - `std::atomic_flag` - 自旋锁，`test_and_set` 拿不到锁时忙等待，`clear` 释放
 - **要求**: C++17（`std::shared_mutex` 自 C++17 起提供）
-- **特点**: 每种锁都用多线程读写计数器的场景演示，输出会打印结果与期望值
 
 ### NHWC2NCHW (布局变换)
 

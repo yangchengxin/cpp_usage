@@ -1,196 +1,149 @@
 // 互斥锁、递归锁、读写锁、自旋锁的四种用法示例
 //
-// 每个 demo 都使用多线程对共享数据进行读写：
-//   1. std::mutex            -- 最常用的互斥锁
-//   2. std::recursive_mutex  -- 同一线程可重复加锁的递归锁
-//   3. std::shared_mutex     -- 读写锁（多读单写）
-//   4. SpinLock              -- 基于 std::atomic_flag 实现的自旋锁
+// 示例代码取自《C++锁机制详解、死锁问题及解决方案（理论+代码实现）》第 2 节：
+// https://zhuanlan.zhihu.com/p/27139368421
+//
+// 每个示例保留原文代码的写法，只把独立的 main() 改为 run()，
+// 由本文件末尾的 main() 依次调用。
 
 #include <atomic>
-#include <chrono>
 #include <iostream>
 #include <mutex>
 #include <shared_mutex>
 #include <thread>
 #include <vector>
 
-namespace {
-
-constexpr int kThreads = 8;        // 并发线程数
-constexpr int kIterations = 100000; // 每个线程累加次数
-
 // ------------------------------------------------------------------
-// 1. 互斥锁 std::mutex
-//    同一时刻只允许一个线程进入临界区，用 lock_guard 自动加解锁。
+// 2.1 互斥锁
+// 互斥锁（Mutex）是最基础的锁，通过阻塞线程保证互斥性。
+// C++ 的 std::mutex 提供基础实现，配合 lock_guard 自动加锁和解锁。
 // ------------------------------------------------------------------
-void demo_mutex() {
-    std::cout << "===== 1. 互斥锁 std::mutex =====\n";
+namespace mutex_demo {
 
-    std::mutex mtx;
-    long long counter = 0;
+std::mutex mtx;
+int counter = 0;
 
-    std::vector<std::thread> threads;
-    threads.reserve(kThreads);
-    for (int i = 0; i < kThreads; ++i) {
-        threads.emplace_back([&mtx, &counter] {
-            for (int j = 0; j < kIterations; ++j) {
-                // lock_guard 在构造时加锁、析构时解锁，异常安全
-                std::lock_guard<std::mutex> lock(mtx);
-                ++counter;
-            }
-        });
-    }
-    for (auto& t : threads) {
-        t.join();
-    }
-
-    std::cout << "  " << kThreads << " 个线程各累加 " << kIterations
-              << " 次，结果 = " << counter
-              << "（期望 " << static_cast<long long>(kThreads) * kIterations
-              << "）\n\n";
-}
-
-// ------------------------------------------------------------------
-// 2. 递归锁 std::recursive_mutex
-//    同一线程在已持有锁的情况下可以再次加锁，必须成对解锁。
-//    如果这里换成 std::mutex，递归调用会直接死锁。
-// ------------------------------------------------------------------
-void recursive_accumulate(std::recursive_mutex& mtx, int depth, int& result) {
-    std::lock_guard<std::recursive_mutex> lock(mtx);
-    ++result;
-    if (depth > 0) {
-        // 同一线程再次加锁：recursive_mutex 允许，普通 mutex 会死锁
-        recursive_accumulate(mtx, depth - 1, result);
+void safeIncrement() {
+    for (int i = 0; i < 100000; ++i) {
+        std::lock_guard<std::mutex> lock(mtx);  // 自动加锁和解锁
+        ++counter;
     }
 }
 
-void demo_recursive_mutex() {
-    std::cout << "===== 2. 递归锁 std::recursive_mutex =====\n";
+void run() {
+    std::cout << "===== 2.1 互斥锁 std::mutex =====\n";
 
-    std::recursive_mutex mtx;
-    int result = 0;
+    std::thread t1(safeIncrement);
+    std::thread t2(safeIncrement);
 
-    std::vector<std::thread> threads;
-    threads.reserve(4);
-    for (int i = 0; i < 4; ++i) {
-        threads.emplace_back([&mtx, &result] {
-            recursive_accumulate(mtx, 4, result); // 每层递归加锁一次
-        });
-    }
-    for (auto& t : threads) {
-        t.join();
-    }
+    t1.join();
+    t2.join();
 
-    std::cout << "  4 个线程各自递归 5 层（每层加锁一次），结果 = " << result
-              << "（期望 20）\n\n";
+    std::cout << "Final counter: " << counter << "\n\n";
 }
 
+}  // namespace mutex_demo
+
 // ------------------------------------------------------------------
-// 3. 读写锁 std::shared_mutex
-//    多个读者可同时持有共享锁（shared_lock），
-//    写者持有独占锁（unique_lock）时其他读写者都会被阻塞。
+// 2.2 递归锁
+// 递归锁（Recursive Mutex）允许同一线程多次加锁，而不会导致死锁。
+// 通常用于递归函数中。
 // ------------------------------------------------------------------
-void demo_shared_mutex() {
-    std::cout << "===== 3. 读写锁 std::shared_mutex =====\n";
+namespace recursive_demo {
 
-    std::shared_mutex rw_mtx;
-    int payload = 0;
+std::recursive_mutex rec_mtx;
 
-    constexpr int kReaders = 3;
-    std::vector<std::thread> threads;
-    threads.reserve(kReaders + 1);
-
-    // 读者：共享锁，多个读者可以并发读取
-    for (int i = 0; i < kReaders; ++i) {
-        threads.emplace_back([&rw_mtx, &payload, i] {
-            for (int j = 0; j < 3; ++j) {
-                {
-                    std::shared_lock<std::shared_mutex> lock(rw_mtx);
-                    std::cout << "  读者 " << i << " 读取 payload = " << payload
-                              << "\n";
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-        });
-    }
-
-    // 写者：独占锁，同一时刻只允许一个写者
-    threads.emplace_back([&rw_mtx, &payload] {
-        for (int v = 1; v <= 3; ++v) {
-            {
-                std::unique_lock<std::shared_mutex> lock(rw_mtx);
-                payload = v;
-                std::cout << "  写者 写入 payload = " << payload << "\n";
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(15));
-        }
-    });
-
-    for (auto& t : threads) {
-        t.join();
-    }
-
-    std::cout << "  读写完成，最终 payload = " << payload << "\n\n";
+void recursiveFunction(int depth) {
+    if (depth <= 0) return;
+    rec_mtx.lock();
+    std::cout << "Lock acquired at depth: " << depth << "\n";
+    recursiveFunction(depth - 1);
+    rec_mtx.unlock();
 }
 
-// ------------------------------------------------------------------
-// 4. 自旋锁 SpinLock
-//    用 std::atomic_flag 实现：拿不到锁时忙等待（不睡眠），
-//    适合临界区极短、线程数不多的场景。
-// ------------------------------------------------------------------
-class SpinLock {
-public:
-    SpinLock() = default;
-    SpinLock(const SpinLock&) = delete;
-    SpinLock& operator=(const SpinLock&) = delete;
+void run() {
+    std::cout << "===== 2.2 递归锁 std::recursive_mutex =====\n";
 
-    void lock() {
-        // test_and_set 返回 true 表示已被别人持有，自旋重试
-        while (flag_.test_and_set(std::memory_order_acquire)) {
-        }
-    }
+    std::thread t1(recursiveFunction, 5);
+    t1.join();
 
-    void unlock() {
-        flag_.clear(std::memory_order_release);
-    }
-
-private:
-    std::atomic_flag flag_ = ATOMIC_FLAG_INIT;
-};
-
-void demo_spinlock() {
-    std::cout << "===== 4. 自旋锁 SpinLock =====\n";
-
-    SpinLock spin_lock;
-    long long counter = 0;
-
-    std::vector<std::thread> threads;
-    threads.reserve(kThreads);
-    for (int i = 0; i < kThreads; ++i) {
-        threads.emplace_back([&spin_lock, &counter] {
-            for (int j = 0; j < kIterations; ++j) {
-                // SpinLock 满足 BasicLockable，可以直接配合 lock_guard 使用
-                std::lock_guard<SpinLock> lock(spin_lock);
-                ++counter;
-            }
-        });
-    }
-    for (auto& t : threads) {
-        t.join();
-    }
-
-    std::cout << "  " << kThreads << " 个线程各累加 " << kIterations
-              << " 次，结果 = " << counter
-              << "（期望 " << static_cast<long long>(kThreads) * kIterations
-              << "）\n";
+    std::cout << "\n";
 }
 
-} // namespace
+}  // namespace recursive_demo
+
+// ------------------------------------------------------------------
+// 2.3 读写锁
+// 读写锁（Read-Write Lock）允许多线程并发读取，但写操作需要独占。
+// C++17 提供了 std::shared_mutex。
+// ------------------------------------------------------------------
+namespace shared_mutex_demo {
+
+std::shared_mutex rw_lock;
+std::vector<int> data;
+
+void reader() {
+    std::shared_lock<std::shared_mutex> lock(rw_lock);  // 读锁
+    for (const auto& val : data) {
+        std::cout << "Reader sees: " << val << "\n";
+    }
+}
+
+void writer(int value) {
+    std::unique_lock<std::shared_mutex> lock(rw_lock);  // 写锁
+    data.push_back(value);
+    std::cout << "Writer adds: " << value << "\n";
+}
+
+void run() {
+    std::cout << "===== 2.3 读写锁 std::shared_mutex =====\n";
+
+    std::thread t1(reader);
+    std::thread t2(writer, 42);
+    std::thread t3(reader);
+
+    t1.join();
+    t2.join();
+    t3.join();
+
+    std::cout << "\n";
+}
+
+}  // namespace shared_mutex_demo
+
+// ------------------------------------------------------------------
+// 2.4 自旋锁
+// 自旋锁（Spinlock）在无法立即获取锁时不会阻塞，而是在循环中不断
+// 尝试获取锁，直到成功为止。这里用 std::atomic_flag 实现一个简单的自旋锁。
+// ------------------------------------------------------------------
+namespace spinlock_demo {
+
+std::atomic_flag lock = ATOMIC_FLAG_INIT;
+
+void spinlockTask(int id) {
+    while (lock.test_and_set(std::memory_order_acquire)) {
+        // 自旋等待，直到获取到锁
+    }
+    std::cout << "Thread " << id << " acquired the lock.\n";
+    lock.clear(std::memory_order_release);
+}
+
+void run() {
+    std::cout << "===== 2.4 自旋锁 std::atomic_flag =====\n";
+
+    std::thread t1(spinlockTask, 1);
+    std::thread t2(spinlockTask, 2);
+
+    t1.join();
+    t2.join();
+}
+
+}  // namespace spinlock_demo
 
 int main() {
-    demo_mutex();
-    demo_recursive_mutex();
-    demo_shared_mutex();
-    demo_spinlock();
+    mutex_demo::run();
+    recursive_demo::run();
+    shared_mutex_demo::run();
+    spinlock_demo::run();
     return 0;
 }
