@@ -44,6 +44,16 @@ int main() {
     // 让子线程运行一会儿
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
+    // 测试 handle()：由状态自身处理事件完成切换（Running ⇄ Paused）
+    // 回归用例：此前 handle() 持锁回调状态方法，内部再次加锁会死锁
+    std::cout << "\n--- 调用 handle()，Running 应自行切到 Paused ---" << std::endl;
+    sm.handle();
+    std::cout << "当前状态: " << sm.getCurrentStateName() << std::endl;
+
+    std::cout << "\n--- 再次调用 handle()，Paused 应自行切回 Running ---" << std::endl;
+    sm.handle();
+    std::cout << "当前状态: " << sm.getCurrentStateName() << std::endl;
+
     // 测试切换到暂停状态
     std::cout << "\n--- 调用 pause() 切换到暂停状态 ---" << std::endl;
     sm.pause();
