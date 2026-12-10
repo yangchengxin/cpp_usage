@@ -251,10 +251,16 @@ public:
         return nullptr;
     }
 
-    // 切换状态（内部状态用原始指针管理）
+    // 切换状态（对外接口，自己加锁）
     void changeState(State* newState) {
         std::lock_guard<std::mutex> lock(stateMutex_);
+        changeStateLocked(newState);
+    }
 
+    // 切换状态的内部实现：调用者必须已持有 stateMutex_
+    // handle() 持锁调用状态回调时使用，避免同一把非递归锁被二次加锁而死锁
+    // 注意：enter()/exit() 回调里不要调用需要加锁的接口
+    void changeStateLocked(State* newState) {
         if (currentState_ == newState) {
             return;
         }
@@ -284,7 +290,17 @@ public:
         changeState(pausedState_.get());
     }
 
-    // 处理当前状态的事件（加锁保护）
+    // 已持锁场景下的无锁版本：调用者必须已持有 stateMutex_
+    // 供状态回调（handle）内部使用，避免对同一把非递归锁二次加锁
+    void startLocked() {
+        changeStateLocked(runningState_.get());
+    }
+
+    void pauseLocked() {
+        changeStateLocked(pausedState_.get());
+    }
+
+    // 处理当前状态的事件（持锁调用，状态回调里只能使用 *Locked 版本切换状态）
     void handle() {
         std::lock_guard<std::mutex> lock(stateMutex_);
         if (currentState_) {
@@ -298,7 +314,8 @@ inline void RunningState::handle(StateMachine* sm) {
     std::cout << "[RunningState] 正在运行中..." << std::endl;
     // 在运行状态下，调用 pause() 会切换到暂停状态
     std::cout << "[RunningState] 收到暂停事件，切换到暂停状态" << std::endl;
-    sm->pause();
+    // 此时 StateMachine::handle() 已持有 stateMutex_，必须调用无锁版本
+    sm->pauseLocked();
 }
 
 // PausedState 的事件处理实现
@@ -306,7 +323,8 @@ inline void PausedState::handle(StateMachine* sm) {
     std::cout << "[PausedState] 处于暂停状态..." << std::endl;
     // 在暂停状态下，调用 start() 会切换到运行状态
     std::cout << "[PausedState] 收到开始事件，切换到运行状态" << std::endl;
-    sm->start();
+    // 此时 StateMachine::handle() 已持有 stateMutex_，必须调用无锁版本
+    sm->startLocked();
 }
 
 }  // namespace statemachinev2

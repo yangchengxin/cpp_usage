@@ -12,4 +12,5 @@ add_subdirectory(statemachinev2)
 add_subdirectory(mutex)
 add_subdirectory(nhwc2nchw)
 add_subdirectory(nchw2hwc)
+add_subdirectory(perfect_forwarding)
 
