@@ -11,10 +11,12 @@
 | **ThreadPool** | 高性能线程池，支持任务调度与并发执行 | 多线程任务处理、异步计算 |
 | **RingBuffer** | 无锁单生产者消费者环形缓冲区（原子操作） | 高性能生产者消费者场景 |
 | **RingBufferV2** | 带锁环形缓冲区（互斥锁+条件变量） | 多生产者多消费者场景 |
-| **TodoStateMachine** | TODO 任务状态机（转换表方式） | 任务状态管理、工作流控制 |
+| **StateMachine** | 状态机 v1：转换表方式，`TODO → IN_PROGRESS → DONE` | 任务状态管理、工作流控制 |
+| **StateMachineV2** | 状态机 v2：状态类继承 + `std::any` 资源转移 + 子线程异步驱动 | 运行/暂停等异步状态切换、常驻工作循环 |
 | **Mutex** | 互斥锁、递归锁、读写锁、自旋锁四种用法示例 | 多线程同步、临界区保护 |
 | **NHWC2NCHW** | NHWC ↔ NCHW 张量布局变换（含正反向与性能对比） | 图像/张量预处理、模型输入格式转换 |
 | **NCHW2HWC** | NCHW → HWC 变换，HWC 布局可直接包装为 `cv::Mat`（模块本身无 OpenCV 依赖） | 推理输出转换、图像显示 |
+| **PerfectForwarding** | 万能引用（`T&&`）与 `std::forward` 完美转发示例 + 教学文档 | 泛型中间层、工厂函数、参数透传 |
 
 ---
 
@@ -48,6 +50,11 @@ Cpp_Usage
 │   ├── main.cc
 │   └── CMakeLists.txt
 │
+├── perfect_forwarding/ # 万能引用与完美转发示例
+│   ├── main.cpp
+│   ├── PERFECT_FORWARDING.md   # 教学文档
+│   └── CMakeLists.txt
+│
 ├── ringbuffer/         # 无锁环形缓冲区 (v1)
 │   ├── include/
 │   │   └── ringbuffer.hpp
@@ -64,12 +71,20 @@ Cpp_Usage
 │   ├── test_ringbufferv2.cc
 │   └── CMakeLists.txt
 │
-├── todostatemachine/   # TODO 状态机
+├── statemachine/       # TODO 状态机（转换表方式）
 │   ├── include/
 │   │   └── todostatemachine.hpp
 │   ├── src/
 │   │   └── todostatemachine.cc
 │   ├── test_todostatemachine.cc
+│   └── CMakeLists.txt
+│
+├── statemachinev2/     # 状态机 v2（状态基类 + 异步转换）
+│   ├── include/
+│   │   └── statemachinev2.hpp
+│   ├── src/
+│   │   └── statemachinev2.cc
+│   ├── test_statemachinev2.cc
 │   └── CMakeLists.txt
 │
 ├── CMakeLists.txt      # 根目录构建配置
@@ -108,14 +123,20 @@ cmake --build .
 # 运行 NCHW → HWC 布局变换示例
 ./nchw2hwc/nchw2hwc_demo
 
+# 运行 万能引用 / 完美转发 示例
+./perfect_forwarding/perfect_forwarding
+
 # 运行 RingBuffer 示例
 ./ringbuffer/ringbuffer
 
 # 运行 RingBufferV2 测试
 ./ringbufferv2/test_ringbufferv2
 
-# 运行 TODO 状态机测试
-./todostatemachine/test_todostatemachine
+# 运行 TODO 状态机（转换表方式）测试
+./statemachine/statemachine
+
+# 运行 状态机 v2 测试
+./statemachinev2/statemachinev2
 ```
 
 ---
@@ -143,8 +164,9 @@ cmake --build .
 - **方法**: 同 RingBuffer
 - **特点**: 多生产者多消费者、线程安全、阻塞等待
 
-### TodoStateMachine (状态机)
+### StateMachine (状态机 v1)
 
+- **类名**: `todostatemachine::TodoStateMachine`（历史命名，头文件为 `todostatemachine.hpp`）
 - **实现方式**: 转换表方式（Transition Table），无需状态父类和子类
 - **状态**: `TODO` → `IN_PROGRESS` → `DONE`
 - **事件**: `START`, `CANCEL`, `COMPLETE`
@@ -155,6 +177,22 @@ cmake --build .
   - `setOnEnter(State, callback)` - 设置状态进入回调
   - `setOnExit(State, callback)` - 设置状态退出回调
 - **特点**: 简单直观、易于扩展、回调机制
+
+### StateMachineV2 (状态机 v2)
+
+- **实现方式**: 面向对象状态模式，`State` 抽象基类 + `RunningState` / `PausedState` 具体状态类，状态行为通过虚函数多态实现
+- **状态**: `Running`（运行中，`process()` 持续打印 `running!`） ⇄ `Paused`（暂停，打印 `stop!`）
+- **接口**:
+  - `start()` / `pause()` - 切换到运行 / 暂停状态
+  - `changeState(State*)` - 通用切换：旧状态 `exit` → 新状态 `enter`
+  - `handle()` - 处理当前状态的事件：Running 下切到 Paused，Paused 下切回 Running
+  - `getCurrentStateName()` - 获取当前状态名
+  - `State::enter/exit/handle/process` - 状态生命周期钩子，由子类重写
+- **资源转移**: 每个状态用 `std::map<std::string, std::any>` 保存数据，`transferResourcesTo()` 在切换时把资源交给下一个状态（如 Running 退出时保存 `counter`，Paused 进入时读取）
+- **异步驱动**: 构造时启动子线程，每 100ms 调用当前状态的 `process()`；默认用 `std::thread`，取消注释 `USE_THREADPOOL` 宏可改用 `threadpool` 模块；析构时置 `stop_` 并 `join`
+- **同步**: `std::mutex` 保护状态切换与状态读取
+- **要求**: C++17（`std::any`）
+- **与 v1 对照**: v1 是轻量转换表，适合任务状态流转；v2 是完整状态对象 + 后台循环，适合需要持续行为与跨状态数据的场景
 
 ### Mutex (锁用法示例)
 
@@ -190,6 +228,17 @@ cmake --build .
   `cv::Mat mat(H, W, CV_32FC(C), dst.data());` 包装输出，无需额外拷贝
 - **依赖**: 模块本身不依赖 OpenCV，便于在任何 C++ 环境中构建
 - **示例内容**: 小规模数值演示 + 逐元素校验 + 往返还原 + 非法参数检查
+
+### PerfectForwarding (万能引用与完美转发)
+
+- **核心问题**: 模板中间层（工厂函数、包装器、`emplace_back`、`std::thread`）需要把参数原样传给下层。形参即使写成 `T&&`，在函数体内也是具名变量（左值），右值的属性会丢失
+- **万能引用**: 模板中的 `T&&` 与 `auto&&` 既能绑定左值也能绑定右值，最终类型由 **引用折叠** 决定：`T&&` 代入 `T = Widget&` 得到 `Widget&`，代入 `T = Widget` 得到 `Widget&&`
+- **接口**:
+  - `std::forward<T>(arg)` - 按 `T` 决定保持左值还是转成右值，实现完美转发
+  - `std::move(arg)` - 无条件转成右值，**不能**代替 `forward`（会把左值调用者的对象也移动走）
+- **示例内容**: 万能引用推导演示 + 不转发的反例 + 误用 `std::move` + `std::forward` 正例 + 变参参数包转发
+- **配套教学**: 详见 [perfect_forwarding/PERFECT_FORWARDING.md](perfect_forwarding/PERFECT_FORWARDING.md)
+- **要求**: C++11（万能引用与 `std::forward` 均自 C++11 起提供）
 
 ---
 
